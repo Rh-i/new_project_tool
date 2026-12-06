@@ -1,0 +1,29 @@
+# SysConfig 配置说明
+
+本工程只保留一个调试串口，SysConfig 文件是 `sysconfig/{{PROJECT}}.syscfg`。
+
+## 当前配置
+
+- `Board`：SWD 调试口与未使用引脚配置
+- `SYSCTL`：80 MHz 时钟树
+- `UART`：`{{DEBUG_UART_NAME}}`，115200 8N1，FIFO，RX/RX_TIMEOUT/DMA_DONE_TX 中断，TX DMA（{{DEBUG_UART_DMA}}）
+- 引脚：{{DEBUG_UART_PINS}}
+
+## 重新生成
+
+```bash
+bash tool/SysConfig_open_and_generate.sh          # 打开 GUI，关闭后自动生成
+bash tool/SysConfig_open_and_generate.sh --gen-only  # 只跑 CLI
+```
+
+生成物（`ti_msp_dl_config.*`、`device*.lds`、`device.opt`）提交进仓库，不要手改。
+
+## 新增外设
+
+在 SysConfig 中增加实例后，同步修改：
+
+1. `user/board/board_cfg.hpp` / `board_cfg.cpp`：声明对象并 `init()` 绑定实例宏；
+2. `user/board/board_irq.cpp`：手写 `*_IRQHandler`，并在 `board_irq_enable()` 里设置 NVIC；
+3. 如涉及任务，在 `user/app/task/` 增加实现并在 `app_init()` 创建。
+
+注意：M0BSP 库内不出现 SysConfig 实例名；实例名只出现在 `user/board/`。

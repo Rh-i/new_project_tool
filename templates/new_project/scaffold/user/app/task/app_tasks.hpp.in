@@ -1,0 +1,23 @@
+/**
+ * @file app_tasks.hpp
+ * @brief 业务任务声明位置（默认没有业务任务）
+ *
+ * 默认只创建 M0BSP 的 cpu_monitor_task；新增业务任务时在这里声明，
+ * 并在 user/app/app_task.cpp 的 app_init() 中创建。
+ */
+
+#ifndef APP_TASKS_HPP
+#define APP_TASKS_HPP
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
+/* 业务任务声明写在这里 */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* APP_TASKS_HPP */

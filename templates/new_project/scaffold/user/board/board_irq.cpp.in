@@ -1,0 +1,46 @@
+/**
+ * @file board_irq.cpp
+ * @brief 调试串口中断向量与 NVIC
+ */
+
+#include "board_irq.hpp"
+
+#include "FreeRTOS.h" // IWYU pragma: keep
+#include "task.h"
+
+#include "board_cfg.hpp"
+#include "service/system/fault_record.hpp"
+
+extern "C" void Default_Handler(void);
+
+namespace
+{
+bool vector_is_default(IRQn_Type irq)
+{
+  const uint32_t vec = NVIC_GetVector(irq);
+  return (vec & ~1U) == (reinterpret_cast<uint32_t>(&Default_Handler) & ~1U);
+}
+} // namespace
+
+/* ==================== 调试串口 ==================== */
+
+extern "C" void {{DEBUG_UART_HANDLER}}(void)
+{
+  BaseType_t woken = pdFALSE;
+  {{DEBUG_UART_OBJECT}}.handle_isr(&woken);
+  portYIELD_FROM_ISR(woken);
+}
+
+/* ==================== NVIC ==================== */
+
+void board_irq_enable(void)
+{
+  constexpr uint32_t irq = static_cast<uint32_t>({{DEBUG_UART_IRQN}});
+
+  NVIC_SetPriority({{DEBUG_UART_IRQN}}, 1);
+  NVIC_ClearPendingIRQ({{DEBUG_UART_IRQN}});
+  NVIC_EnableIRQ({{DEBUG_UART_IRQN}});
+
+  M0BSP_CHECK(!vector_is_default({{DEBUG_UART_IRQN}}));
+  M0BSP_CHECK((NVIC->ISER[irq >> 5] & (1UL << (irq & 0x1FU))) != 0U);
+}

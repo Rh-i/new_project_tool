@@ -1,0 +1,18 @@
+# {{PROJECT}} 工程文档
+
+本目录放本工程自己的说明。默认模板只保留一个调试串口和 M0BSP `cpu_monitor_task`。
+
+- 器件：`{{DEVICE}}` / `{{PACKAGE}}`
+- 调试串口：`{{DEBUG_UART_NAME}}`（{{DEBUG_UART_PINS}}，115200 8N1，TX DMA）
+- 任务：只有 M0BSP `cpu_monitor_task`
+- 板级绑定：`user/board/board_cfg.*`、`user/board/board_irq.*`
+- 模块层：`user/module/`
+- 业务任务：`user/app/task/`
+- SysConfig：`sysconfig/{{PROJECT}}.syscfg`
+
+## 新增外设的顺序
+
+1. 在 `sysconfig/{{PROJECT}}.syscfg`（或 VS Code 的 SysConfig 任务）中增加实例；
+2. 在 `user/board/board_cfg.hpp/.cpp` 中声明/绑定对象；
+3. 在 `user/board/board_irq.cpp` 中手写中断入口并加入 `board_irq_enable()`；
+4. 如需任务，在 `user/app/task/` 实现并在 `app_init()` 创建。

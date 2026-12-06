@@ -1,0 +1,106 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        /* ==================== 配置 / 编译 ==================== */
+        {
+            "label": "Configure",
+            "detail": "cmake --preset Debug（生成 build/Debug）",
+            "type": "shell",
+            "command": "cmake",
+            "args": ["--preset", "Debug"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": []
+        },
+        {
+            "label": "Build",
+            "detail": "增量编译（cmake --build --preset Debug）",
+            "type": "shell",
+            "command": "cmake",
+            "args": ["--build", "--preset", "Debug"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": [
+                {
+                    "owner": "cpp",
+                    "fileLocation": ["relative", "${workspaceFolder}"],
+                    "pattern": {
+                        "regexp": "^(.+?):(\\d+):(\\d+):\\s+(error|warning|note):\\s+(.*)$",
+                        "file": 1,
+                        "line": 2,
+                        "column": 3,
+                        "severity": 4,
+                        "message": 5
+                    }
+                }
+            ],
+            "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+        },
+        {
+            "label": "Clean_Rebuild",
+            "detail": "cmake --build --preset Debug --clean-first",
+            "type": "shell",
+            "command": "cmake",
+            "args": ["--build", "--preset", "Debug", "--clean-first"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": [],
+            "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+        },
+        {
+            "label": "Clean",
+            "detail": "只清构建产物（不删 CMake 缓存）",
+            "type": "shell",
+            "command": "cmake",
+            "args": ["--build", "--preset", "Debug", "--target", "clean"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": [],
+            "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+        },
+
+        /* ==================== SysConfig ==================== */
+        {
+            "label": "SysConfig",
+            "detail": "打开图形化 SysConfig；关闭窗口后自动生成代码",
+            "type": "shell",
+            "command": "bash",
+            "args": ["${workspaceFolder}/tool/SysConfig_open_and_generate.sh"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": [],
+            "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+        },
+        {
+            "label": "SysConfig_Gen",
+            "detail": "只跑 SysConfig CLI 生成代码（不打开 GUI）",
+            "type": "shell",
+            "command": "bash",
+            "args": ["${workspaceFolder}/tool/SysConfig_open_and_generate.sh", "--gen-only"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": [],
+            "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+        },
+
+        /* ==================== 烧录（按平台自动选 .sh / .bat） ==================== */
+        {
+            "label": "JLink_flash",
+            "detail": "SEGGER J-Link 烧录（推荐）",
+            "type": "process",
+            "command": "${workspaceFolder}/tool/JLink_flash.sh",
+            "windows": { "command": "${workspaceFolder}\\tool\\JLink_flash.bat" },
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": []
+        },
+        {
+            "label": "OpenOCD_flash",
+            "detail": "OpenOCD + CMSIS-DAP 烧录（需要带 ti/mspm0.cfg 的 OpenOCD）",
+            "type": "process",
+            "command": "${workspaceFolder}/tool/OpenOCD_flash.sh",
+            "windows": { "command": "${workspaceFolder}\\tool\\OpenOCD_flash.bat" },
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": []
+        }
+    ]
+}

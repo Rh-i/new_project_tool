@@ -1,0 +1,19 @@
+/**
+ * @file board_cfg.cpp
+ * @brief 板级绑定：只绑定调试串口
+ */
+
+#include "board_cfg.hpp"
+
+#include "service/system/fault_record.hpp"
+
+static_assert({{SERIES_ASSERT}}, "board_cfg.cpp 与所选器件系列不一致");
+
+void board_init()
+{
+  /* 调试串口：SysConfig 已配好 FIFO/中断/DMA，这里只建 StreamBuffer + 只读校验 */
+  M0BSP_CHECK({{DEBUG_UART_OBJECT}}.init({.uart           = {{DEBUG_UART_INST}},
+                                          .dma_tx_chan    = {{DEBUG_UART_DMA_CHAN}},
+                                          .dma_tx_trigger = {{DEBUG_UART_DMA_TRIGGER}}})
+              == Status::OK);
+}

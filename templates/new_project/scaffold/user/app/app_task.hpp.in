@@ -1,0 +1,12 @@
+/**
+ * @file app_task.hpp
+ * @brief 应用层入口（默认只创建 M0BSP cpu_monitor_task）
+ */
+
+#ifndef APP_TASK_HPP
+#define APP_TASK_HPP
+
+/** @brief 创建应用任务；在调度器启动前调用 */
+void app_init(void);
+
+#endif /* APP_TASK_HPP */

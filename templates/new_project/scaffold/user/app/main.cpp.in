@@ -1,0 +1,32 @@
+/**
+ * @file main.cpp
+ * @brief {{PROJECT}} 启动入口
+ */
+
+#include "ti_msp_dl_config.h" // IWYU pragma: keep
+
+#include "FreeRTOS.h" // IWYU pragma: keep
+#include "task.h"
+
+#include "app_task.hpp"
+#include "board_cfg.hpp"
+#include "board_irq.hpp"
+
+#include "service/system/system.hpp"
+
+int main(void)
+{
+  SYSCFG_DL_init();
+
+  system_init();
+  board_init();
+  app_init();
+  system_start();
+  board_irq_enable();
+
+  vTaskStartScheduler();
+
+  while (1)
+  {
+  }
+}

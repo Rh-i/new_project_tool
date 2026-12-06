@@ -1,0 +1,11 @@
+/**
+ * @file module_cfg.cpp
+ * @brief 模块层统一初始化（当前为空）
+ */
+
+#include "module_cfg.hpp"
+
+void module_init()
+{
+  /* 以后新增模块时在这里初始化；失败由模块自己调用 M0BSP_CHECK 停机。 */
+}

@@ -1,0 +1,39 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "cwd": "${workspaceRoot}",
+      "type": "cortex-debug",
+      "request": "launch",
+      "name": "jlink-debug",
+      "servertype": "jlink",
+      "interface": "swd",
+      "executable": "${workspaceFolder}/build/Debug/{{PROJECT}}.elf",
+      "runToEntryPoint": "main",
+      "device": "{{DEVICE}}",
+{{SVD_LINE}}
+      "liveWatch": {
+        "enabled": true,
+        "samplesPerSecond": 20
+      }
+    },
+    {
+      "cwd": "${workspaceRoot}",
+      "type": "cortex-debug",
+      "request": "launch",
+      "name": "cmsis-dap-debug",
+      "servertype": "openocd",
+      "serverpath": "${workspaceFolder}/tool/openocd-server",
+      "executable": "${workspaceFolder}/build/Debug/{{PROJECT}}.elf",
+      "runToEntryPoint": "main",
+      "configFiles": ["${workspaceFolder}/tool/daplink.cfg"],
+      "gdbPath": "arm-none-eabi-gdb",
+      "device": "{{DEVICE}}",
+{{SVD_LINE}}
+      "liveWatch": {
+        "enabled": true,
+        "samplesPerSecond": 20
+      }
+    }
+  ]
+}

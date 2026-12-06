@@ -1,0 +1,84 @@
+# {{PROJECT}}
+
+TI **{{DEVICE}}**（Cortex-M0+，{{PACKAGE}}）最小宿主工程：FreeRTOS + M0BSP + TI SysConfig。
+由 `new_project_tool` 从 `ti_car@{{TEMPLATE_COMMIT}}` 提取的最小模板生成。
+
+- 器件：`{{DEVICE}}` / `{{PACKAGE}}`
+- 调试串口：`{{DEBUG_UART_NAME}}`（{{DEBUG_UART_PINS}}，115200 8N1，TX DMA）
+- 任务：只有 M0BSP 的 `cpu_monitor_task`
+- 外设：只有调试串口；没有 LED/KEY/CAN/OLED/QEI/Track
+- 支持定位：{{SUPPORT_NOTE}}
+
+## 1. 目录结构
+
+```text
+{{PROJECT}}/
+├─ CMakeLists.txt / CMakePresets.json / {{BASE_CMAKE}}
+├─ sysconfig/                  {{PROJECT}}.syscfg + SysConfig 生成物
+├─ middlewares/
+│  ├─ FreeRTOS/                随模板提供
+│  └─ M0BSP/                   git submodule → https://github.com/Rh-i/M0BSP.git
+├─ user/
+│  ├─ board/                   board_cfg / board_irq / FreeRTOSConfig.h / sysmem.c
+│  ├─ module/                  module_cfg（空 module_init 挂点）
+│  ├─ app/                     main.cpp / app_task.* / task/app_tasks.hpp
+│  └─ docs/                    工程文档入口
+├─ tool/                       J-Link / OpenOCD / SysConfig 脚本
+└─ .vscode/                    tasks / settings / launch
+```
+
+分层：`user/app → user/module → M0BSP(code) → FreeRTOS`。
+`board_cfg` / `board_irq` 是唯一出现 SysConfig 实例名的地方。
+
+## 2. 环境要求
+
+| 组件 | 版本/说明 |
+| --- | --- |
+| 编译 | `arm-none-eabi-gcc/g++` |
+| 构建 | CMake ≥ 3.27、Ninja |
+| SDK | MSPM0 SDK 2.10.00.04 |
+| SysConfig | 1.27.0 |
+| 烧录/调试 | SEGGER J-Link（推荐）、OpenOCD（可选） |
+| VS Code | CMake Tools、Cortex-Debug、clangd、VsCodeTaskButtons |
+
+SDK / SysConfig 路径可用 `-DMSPM0_SDK_PATH=...`、`MSPM0_SDK_ROOT`、`TI_SYSCONFIG_DIR` 覆盖。
+
+## 3. 首次获取与编译
+
+```bash
+git submodule update --init --recursive
+cmake --preset Debug
+cmake --build --preset Debug
+# 产物：build/Debug/{{PROJECT}}.elf / .hex
+```
+
+## 4. SysConfig
+
+- 配置文件：`sysconfig/{{PROJECT}}.syscfg`，当前只配置 `Board + SYSCTL + UART`。
+- VS Code Task Button `[⚙️ SysConfig]`：打开图形化；关闭后自动 CLI 生成。
+- `[🧩 生成配置]`：只跑 CLI。
+- 生成物（`ti_msp_dl_config.*`、`device*.lds`、`device.opt`）提交进仓库，不要手改。
+- 新增外设时同步：`sysconfig/`、`user/board/board_cfg.*`、`user/board/board_irq.cpp`。
+
+## 5. 烧录 / 调试
+
+```bash
+bash tool/JLink_flash.sh Debug       # J-Link（推荐）
+bash tool/OpenOCD_flash.sh Debug     # CMSIS-DAP
+```
+
+VS Code 的 `jlink-debug` / `cmsis-dap-debug` 已指向 `build/Debug/{{PROJECT}}.elf`。
+{{SVD_NOTE}}
+
+## 6. 任务策略
+
+- 调度器启动前：`app_init()` → 空 `module_init()` → 创建 `cpu_monitor_task`。
+- 默认没有心跳、输入、OLED、上电提示音等 demo 任务，也没有对应硬件绑定。
+- 业务任务写在 `user/app/task/`，在 `app_init()` 中创建；不要修改 M0BSP 库内任务。
+
+## 7. 说明
+
+- 库内没有 SysConfig 实例名；实例名只出现在 `user/board/board_cfg.cpp` 与 `board_irq.cpp`。
+- 所有中断向量在 `user/board/board_irq.cpp` 手写；M0BSP 库内 0 个 `*_IRQHandler`。
+- 本工程只保留一个调试串口；其余外设请按需在 SysConfig 中增加。
+- 模板来源：`https://github.com/Rh-i/ti_car.git` @ `{{TEMPLATE_COMMIT}}`。

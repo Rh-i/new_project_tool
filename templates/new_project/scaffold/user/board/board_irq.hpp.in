@@ -1,0 +1,12 @@
+/**
+ * @file board_irq.hpp
+ * @brief 板级中断使能入口（只有调试串口）
+ */
+
+#ifndef BOARD_IRQ_HPP
+#define BOARD_IRQ_HPP
+
+/** @brief 设置优先级并使能调试串口 NVIC，并做向量自检 */
+void board_irq_enable(void);
+
+#endif /* BOARD_IRQ_HPP */

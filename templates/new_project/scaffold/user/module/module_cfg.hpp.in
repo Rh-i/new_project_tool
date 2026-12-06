@@ -1,0 +1,12 @@
+/**
+ * @file module_cfg.hpp
+ * @brief 模块层入口：当前为空，作为以后加模块的挂点
+ */
+
+#ifndef MODULE_CFG_HPP
+#define MODULE_CFG_HPP
+
+/** @brief 模块层统一初始化；在 board_init() 之后、调度器启动前调用 */
+void module_init();
+
+#endif /* MODULE_CFG_HPP */

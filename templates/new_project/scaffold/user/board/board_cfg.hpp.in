@@ -1,0 +1,35 @@
+/**
+ * @file board_cfg.hpp
+ * @brief 板级对象与配置：只绑定调试串口
+ *
+ * @note 本文件 + board_cfg.cpp + board_irq.cpp 是唯一出现 SysConfig 实例名的地方。
+ */
+
+#ifndef BOARD_CFG_HPP
+#define BOARD_CFG_HPP
+
+#include "ti_msp_dl_config.h" // IWYU pragma: keep
+
+#include "bsp/bsp_uart.hpp"
+#include "service/console.hpp"
+
+/* ==================== 调试串口 ==================== */
+
+inline BspUart<64, 256> {{DEBUG_UART_OBJECT}};
+
+/* ==================== 调试打印 ==================== */
+
+#ifndef M0BSP_DEBUG_PRINTF
+#  define M0BSP_DEBUG_PRINTF 1
+#endif
+
+#if M0BSP_DEBUG_PRINTF
+#  define debug_printf(...) console::printf({{DEBUG_UART_OBJECT}}, __VA_ARGS__)
+#else
+#  define debug_printf(...) ((void)0)
+#endif
+
+/** @brief 绑定调试串口；失败由 M0BSP_CHECK 停机 */
+void board_init();
+
+#endif /* BOARD_CFG_HPP */
