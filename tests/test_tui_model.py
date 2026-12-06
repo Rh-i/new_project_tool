@@ -54,6 +54,23 @@ class FormModelTest(unittest.TestCase):
         self.assertIn("M0BSP", text)
         self.assertIn("@", text)
 
+    def test_saved_preferences(self) -> None:
+        m = model.FormModel(saved={
+            "name": "saved",
+            "target": "/tmp/saved_project",
+            "device": "3507",
+            "auto_sysconfig": False,
+            "auto_build": True,
+            "sdk": "/definitely/not/an/sdk",
+            "sysconfig": "/definitely/not/sysconfig",
+        })
+        self.assertEqual(m.cfg.name, "saved")
+        self.assertEqual(m.cfg.device, "3507")
+        self.assertFalse(m.auto_sysconfig)
+        self.assertFalse(m.auto_build)
+        self.assertNotEqual(m.cfg.sdk, "/definitely/not/an/sdk")
+        self.assertEqual(m.save_data()["name"], "saved")
+
 
 if __name__ == "__main__":
     unittest.main()

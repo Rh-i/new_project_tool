@@ -15,6 +15,7 @@ M0BSP 通过 git submodule 拉取。
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -141,6 +142,7 @@ class ProjectConfig:
     check: bool = False
     verbose: bool = False
     target_provided: bool = True
+    explicit: set[str] = field(default_factory=set)
 
     @property
     def dev(self) -> dict:
@@ -175,31 +177,218 @@ def _first_env(names: list[str]) -> str:
     return ""
 
 
-def find_sdk(cfg: ProjectConfig) -> Path:
-    if cfg.sdk:
-        return Path(cfg.sdk).expanduser()
-    env = _first_env(["MSPM0_SDK_ROOT", "MSPM0_SDK_PATH"])
-    if env:
-        return Path(env).expanduser()
+@dataclass
+class Detection:
+    path: Path | None
+    source: str
+    candidates: list[Path] = field(default_factory=list)
+    valid: bool = False
+
+
+def _version_key(p: Path) -> tuple[int, ...]:
+    nums = re.findall(r"\d+", p.name)
+    return tuple(int(n) for n in nums) if nums else (0,)
+
+
+def _valid_sdk(p: Path) -> bool:
+    return (p / "source" / "ti" / "driverlib").is_dir() and (p / ".metadata" / "product.json").is_file()
+
+
+def sysconfig_cli_path(p: Path) -> Path | None:
+    for name in ("sysconfig_cli.bat", "sysconfig_cli.cmd", "sysconfig_cli.exe",
+                 "sysconfig_cli.sh", "sysconfig_cli"):
+        q = p / name
+        if q.is_file():
+            return q
+    return None
+
+
+def _valid_sysconfig(p: Path) -> bool:
+    return sysconfig_cli_path(p) is not None
+
+
+def normalize_input_path(value: str) -> str:
+    s = (value or "").strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ('"', "'"):
+        s = s[1:-1]
+    return os.path.expandvars(os.path.expanduser(s))
+
+
+def _resolve_sdk_dir(p: Path) -> Path:
+    p = Path(normalize_input_path(str(p))).expanduser()
+    if _valid_sdk(p) or not p.is_dir():
+        return p
+    children = [Path(x) for x in glob.glob(str(p / "mspm0_sdk_*"))]
+    valid = [c for c in children if _valid_sdk(c)]
+    return max(valid, key=_version_key) if valid else p
+
+
+def _resolve_sysconfig_dir(p: Path) -> Path:
+    p = Path(normalize_input_path(str(p))).expanduser()
+    if p.is_file():
+        p = p.parent
+    if _valid_sysconfig(p) or not p.is_dir():
+        return p
+    children = [Path(x) for x in glob.glob(str(p / "sysconfig_*"))]
+    valid = [c for c in children if _valid_sysconfig(c)]
+    return max(valid, key=_version_key) if valid else p
+
+
+def _default_sdk() -> Path:
     if os.name == "nt":
         return Path("C:/ti/mspm0_sdk_2_10_00_04")
     return Path.home() / "ti" / "mspm0_sdk_2_10_00_04"
 
 
-def find_sysconfig(cfg: ProjectConfig) -> Path:
-    if cfg.sysconfig:
-        return Path(cfg.sysconfig).expanduser()
-    env = _first_env(["TI_SYSCONFIG_DIR", "SYSCONFIG_DIR"])
-    if env:
-        return Path(env).expanduser()
+def _default_sysconfig() -> Path:
     if os.name == "nt":
         return Path("D:/CCS/sysconfig")
     return Path.home() / "ti" / "sysconfig_1.27.0"
 
 
+def _glob_candidates(patterns: list[str]) -> list[Path]:
+    out: list[Path] = []
+    seen: set[str] = set()
+    for pat in patterns:
+        for raw in glob.glob(pat):
+            p = Path(raw)
+            try:
+                key = str(p.resolve()) if p.exists() else str(p)
+            except OSError:
+                key = str(p)
+            if key not in seen:
+                seen.add(key)
+                out.append(p)
+    return out
+
+
+def _sdk_patterns() -> list[str]:
+    home = Path.home()
+    pats = [
+        str(home / "ti" / "mspm0_sdk_*"),
+        str(home / "ti" / "ccs*" / "ccs" / "mspm0_sdk_*"),
+    ]
+    for env in ("CCS_ROOT", "CCS_HOME", "TI_CCS_HOME", "TI_CCS_ROOT"):
+        root = os.environ.get(env)
+        if root:
+            pats += [str(Path(root) / "mspm0_sdk_*"),
+                     str(Path(root) / "ccs" / "mspm0_sdk_*")]
+    if os.name == "nt":
+        pats += [
+            "C:/ti/mspm0_sdk_*",
+            "C:/ti/ccs*/ccs/mspm0_sdk_*",
+            "D:/ti/mspm0_sdk_*",
+            str(home / "TexasInstruments" / "mspm0_sdk_*"),
+        ]
+        for env in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            root = os.environ.get(env)
+            if root:
+                pats += [str(Path(root) / "Texas Instruments" / "mspm0_sdk_*")]
+    else:
+        pats += [
+            "/opt/ti/mspm0_sdk_*",
+            "/opt/TexasInstruments/mspm0_sdk_*",
+            "/usr/local/ti/mspm0_sdk_*",
+        ]
+    return pats
+
+
+def _sysconfig_patterns() -> list[str]:
+    home = Path.home()
+    pats = [
+        str(home / "ti" / "sysconfig_*"),
+        str(home / "ti" / "ccs*" / "ccs" / "utils" / "sysconfig_*"),
+        str(home / "ti" / "ccs*" / "ccs" / "sysconfig_*"),
+    ]
+    for env in ("CCS_ROOT", "CCS_HOME", "TI_CCS_HOME", "TI_CCS_ROOT"):
+        root = os.environ.get(env)
+        if root:
+            pats += [str(Path(root) / "sysconfig_*"),
+                     str(Path(root) / "ccs" / "utils" / "sysconfig_*")]
+    if os.name == "nt":
+        pats += [
+            "C:/ti/sysconfig_*",
+            "C:/ti/ccs*/ccs/utils/sysconfig_*",
+            "C:/ti/ccs*/utils/sysconfig_*",
+            "D:/CCS/sysconfig",
+            "D:/ti/sysconfig_*",
+            str(home / "TexasInstruments" / "sysconfig_*"),
+        ]
+    else:
+        pats += [
+            "/opt/ti/sysconfig_*",
+            "/usr/local/ti/sysconfig_*",
+        ]
+    return pats
+
+
+def detect_sdk(cfg: ProjectConfig, use_explicit: bool = True) -> Detection:
+    if use_explicit and cfg.sdk:
+        p = _resolve_sdk_dir(Path(cfg.sdk))
+        return Detection(p, "手动", [p], _valid_sdk(p))
+    env = _first_env(["MSPM0_SDK_ROOT", "MSPM0_SDK_PATH", "MSPM0_SDK_INSTALL_DIR"])
+    if env:
+        p = _resolve_sdk_dir(Path(env))
+        return Detection(p, "环境变量", [p], _valid_sdk(p))
+    candidates = _glob_candidates(_sdk_patterns())
+    candidates += [_default_sdk()]
+    valid = [p for p in candidates if _valid_sdk(p)]
+    if valid:
+        best = max(valid, key=_version_key)
+        return Detection(best, "常见目录", sorted(valid, key=_version_key, reverse=True), True)
+    return Detection(_default_sdk(), "默认", candidates, False)
+
+
+def detect_sysconfig(cfg: ProjectConfig, use_explicit: bool = True) -> Detection:
+    if use_explicit and cfg.sysconfig:
+        p = _resolve_sysconfig_dir(Path(cfg.sysconfig))
+        return Detection(p, "手动", [p], _valid_sysconfig(p))
+    env = _first_env(["TI_SYSCONFIG_DIR", "SYSCONFIG_DIR", "SYSCONFIG_ROOT",
+                      "TI_SYSCONFIG_PATH", "SYSCONFIG_INSTALL_DIR"])
+    if env:
+        p = _resolve_sysconfig_dir(Path(env))
+        return Detection(p, "环境变量", [p], _valid_sysconfig(p))
+    candidates = _glob_candidates(_sysconfig_patterns())
+    for exe in ("sysconfig_cli.bat", "sysconfig_cli.cmd", "sysconfig_cli.exe",
+                "sysconfig_cli.sh", "sysconfig_cli"):
+        found = shutil.which(exe)
+        if found:
+            candidates.append(Path(found).parent)
+    candidates += [_default_sysconfig()]
+    valid = [p for p in candidates if _valid_sysconfig(p)]
+    if valid:
+        best = max(valid, key=_version_key)
+        return Detection(best, "常见目录", sorted(valid, key=_version_key, reverse=True), True)
+    return Detection(_default_sysconfig(), "默认", candidates, False)
+
+
+def find_sdk(cfg: ProjectConfig) -> Path:
+    return detect_sdk(cfg).path or _default_sdk()
+
+
+def find_sysconfig(cfg: ProjectConfig) -> Path:
+    return detect_sysconfig(cfg).path or _default_sysconfig()
+
+
+def _shell_path(path: Path) -> str:
+    s = str(path).replace("\\", "/")
+    return s.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
+
+
+def _windows_path(path: Path) -> str:
+    s = str(path).replace("/", "\\")
+    if re.match(r"^[A-Za-z]:\\", s) or s.startswith("\\\\"):
+        return s
+    return ""
+
+
 def mapping(cfg: ProjectConfig) -> dict[str, str]:
     d = cfg.dev
     u = d["uart"]
+    sdk_det = detect_sdk(cfg)
+    sys_det = detect_sysconfig(cfg)
+    sdk_path = sdk_det.path.as_posix() if sdk_det.valid and sdk_det.path else ""
+    sys_path = _shell_path(sys_det.path) if sys_det.valid and sys_det.path else ""
     svd_line = ""
     svd_note = "未配置 SVD（可用 --svd 指定）"
     if cfg.svd:
@@ -235,6 +424,13 @@ def mapping(cfg: ProjectConfig) -> dict[str, str]:
         "TEMPLATE_COMMIT": template_commit(),
         "SVD_LINE": svd_line,
         "SVD_NOTE": svd_note,
+        "SDK_PATH_JSON": json.dumps(sdk_path),
+        "SDK_SHELL": _shell_path(sdk_det.path) if sdk_det.valid and sdk_det.path else "",
+        "SYSCONFIG_SHELL": sys_path,
+        "SDK_WIN": ((_windows_path(sdk_det.path) if sdk_det.valid and sdk_det.path else "")
+                    or "C:\\ti\\mspm0_sdk_2_10_00_04"),
+        "SYSCONFIG_WIN": ((_windows_path(sys_det.path) if sys_det.valid and sys_det.path else "")
+                          or "D:\\CCS\\sysconfig"),
     }
 
 
@@ -290,6 +486,7 @@ def _template_check() -> list[Diagnostic]:
         VENDOR / ".vscode/settings.json",
         VENDOR / "user/board/sysmem.c",
         SCAFFOLD / "CMakeLists.txt.in",
+        SCAFFOLD / "CMakePresets.json.in",
         SCAFFOLD / "mspm0_base.cmake.in",
         SCAFFOLD / "README.md.in",
         SCAFFOLD / ".gitignore.in",
@@ -309,6 +506,7 @@ def _template_check() -> list[Diagnostic]:
         SCAFFOLD / "user/docs/README.md.in",
         SCAFFOLD / "user/docs/SysConfig配置说明.md.in",
         SCAFFOLD / ".vscode/launch.json.in",
+        SCAFFOLD / "tool/SysConfig_open_and_generate.bat.in",
         SOURCE_JSON,
     ]
     missing = [str(p.relative_to(TOOL_ROOT)) for p in required if not p.is_file()]
@@ -349,15 +547,23 @@ def preflight(cfg: ProjectConfig) -> list[Diagnostic]:
         except OSError:
             pass
 
+    sdk_det = detect_sdk(cfg)
+    syscfg_det = detect_sysconfig(cfg)
     if not cfg.no_sysconfig:
-        sdk = find_sdk(cfg)
-        if not (sdk / "source" / "ti" / "driverlib").is_dir():
-            out.append(Diagnostic("error", "sdk", f"没找到 MSPM0 SDK: {sdk}", "sdk"))
-        elif not (sdk / ".metadata" / "product.json").is_file():
-            out.append(Diagnostic("error", "sdk", f"SDK 缺少 .metadata/product.json: {sdk}", "sdk"))
-        cli = find_sysconfig(cfg) / ("sysconfig_cli.bat" if os.name == "nt" else "sysconfig_cli.sh")
-        if not cli.is_file():
-            out.append(Diagnostic("error", "sysconfig", f"没找到 SysConfig CLI: {cli}", "sysconfig"))
+        sdk = sdk_det.path or _default_sdk()
+        if not sdk_det.valid:
+            cand = "；候选: " + ", ".join(str(p) for p in sdk_det.candidates[:5]) if sdk_det.candidates else ""
+            out.append(Diagnostic("error", "sdk",
+                                  f"没找到有效 MSPM0 SDK: {sdk}（来源 {sdk_det.source}）{cand}", "sdk",
+                                  "用 --sdk 指定，或把 SDK 放到 ~/ti/mspm0_sdk_* / C:/ti/mspm0_sdk_*"))
+        sysdir = syscfg_det.path or _default_sysconfig()
+        cli = sysconfig_cli_path(sysdir)
+        if not syscfg_det.valid or cli is None:
+            cand = "；候选: " + ", ".join(str(p) for p in syscfg_det.candidates[:5]) if syscfg_det.candidates else ""
+            out.append(Diagnostic("error", "sysconfig",
+                                  f"没找到有效 SysConfig: {syscfg_det.path}（来源 {syscfg_det.source}）{cand}",
+                                  "sysconfig",
+                                  "用 --sysconfig 指定，或把 SysConfig 放到 ~/ti/sysconfig_* / C:/ti/sysconfig_*"))
 
     if not cfg.no_build and not cfg.no_sysconfig:
         for exe in ("arm-none-eabi-gcc", "arm-none-eabi-g++", "cmake", "ninja"):
@@ -387,6 +593,16 @@ def preflight(cfg: ProjectConfig) -> list[Diagnostic]:
             out.append(Diagnostic("warning", "m0bsp-network",
                                   f"无法访问 M0BSP 仓库（{cfg.m0bsp_url}）：{p.stderr.strip()[:200]}",
                                   "m0bsp_url"))
+
+    if cfg.check:
+        sdk_state = "OK" if sdk_det.valid else "未找到"
+        sys_state = "OK" if syscfg_det.valid else "未找到"
+        out.append(Diagnostic("info", "detect-sdk",
+                              f"TI SDK: {sdk_det.path}（{sdk_det.source}，{sdk_state}）"))
+        out.append(Diagnostic("info", "detect-sysconfig",
+                              f"SysConfig: {syscfg_det.path}（{syscfg_det.source}，{sys_state}）"))
+        for exe in ("arm-none-eabi-gcc", "arm-none-eabi-g++", "cmake", "ninja", "git"):
+            out.append(Diagnostic("info", "detect-tool", f"{exe}: {shutil.which(exe) or '未找到'}"))
     return out
 
 
@@ -530,7 +746,7 @@ def patch_tool(stage: Path, cfg: ProjectConfig, mp: dict[str, str]) -> None:
             ('set "PROJECT_NAME=%%~nxi"', 'set "PROJECT_NAME={{PROJECT}}"'),
         ])
 
-    patch(tool / "SysConfig_open_and_generate.sh", [
+    sys_pairs = [
         ("SYSCFG=\"$ROOT/sysconfig/MSPM0G3519_CAR.syscfg\"",
          "SYSCFG=\"$ROOT/sysconfig/{{PROJECT}}.syscfg\""),
         ("LOG=\"/tmp/ti_car_sysconfig_gui.log\"", "LOG=\"/tmp/{{PROJECT}}_sysconfig_gui.log\""),
@@ -542,7 +758,12 @@ def patch_tool(stage: Path, cfg: ProjectConfig, mp: dict[str, str]) -> None:
         ("MSPM0G3519_CAR.syscfg", "{{PROJECT}}.syscfg"),
         ("MSPM0G3519", "{{DEVICE}}"),
         ("ti_car", "{{PROJECT}}"),
-    ])
+    ]
+    if mp.get("SDK_SHELL"):
+        sys_pairs.append(("$HOME/ti/mspm0_sdk_2_10_00_04", mp["SDK_SHELL"]))
+    if mp.get("SYSCONFIG_SHELL"):
+        sys_pairs.append(("$HOME/ti/sysconfig_1.27.0", mp["SYSCONFIG_SHELL"]))
+    patch(tool / "SysConfig_open_and_generate.sh", sys_pairs)
     patch(tool / "openocd-server", [
         ("MSPM0G3519", "{{DEVICE}}"),
     ])
@@ -554,16 +775,49 @@ def patch_tool(stage: Path, cfg: ProjectConfig, mp: dict[str, str]) -> None:
         ("MSPM0G3519", "{{DEVICE}}"),
         ("ti_car", "{{PROJECT}}"),
     ])
+    readme = tool / "README.md"
+    if readme.is_file():
+        text = readme.read_text(encoding="utf-8")
+        if "SysConfig_open_and_generate.bat" not in text:
+            text += "\n\n## Windows\n\n`tool\\SysConfig_open_and_generate.bat` 提供等价的 SysConfig GUI/CLI 生成功能，不依赖 bash。\n"
+            readme.write_text(text, encoding="utf-8")
     for p in (tool / "JLink_flash.sh", tool / "OpenOCD_flash.sh",
               tool / "SysConfig_open_and_generate.sh", tool / "openocd-server"):
         if p.is_file():
             p.chmod(0o755)
 
 
+def patch_vscode_tasks(stage: Path) -> None:
+    path = stage / ".vscode" / "tasks.json"
+    if not path.is_file():
+        raise GenerationError("tool", "模板缺少 .vscode/tasks.json")
+    text = path.read_text(encoding="utf-8")
+    pairs = [
+        (
+            '"command": "bash",\n            "args": ["${workspaceFolder}/tool/SysConfig_open_and_generate.sh"],',
+            '"command": "bash",\n'
+            '            "args": ["${workspaceFolder}/tool/SysConfig_open_and_generate.sh"],\n'
+            '            "windows": { "command": "${workspaceFolder}\\\\tool\\\\SysConfig_open_and_generate.bat", "args": [] },',
+        ),
+        (
+            '"command": "bash",\n            "args": ["${workspaceFolder}/tool/SysConfig_open_and_generate.sh", "--gen-only"],',
+            '"command": "bash",\n'
+            '            "args": ["${workspaceFolder}/tool/SysConfig_open_and_generate.sh", "--gen-only"],\n'
+            '            "windows": { "command": "${workspaceFolder}\\\\tool\\\\SysConfig_open_and_generate.bat", "args": ["--gen-only"] },',
+        ),
+    ]
+    for old, new in pairs:
+        if old not in text:
+            raise GenerationError("tool", "tasks.json 结构与模板不一致，无法注入 Windows SysConfig 任务")
+        text = text.replace(old, new, 1)
+    path.write_text(text, encoding="utf-8")
+
+
 def write_scaffold(stage: Path, cfg: ProjectConfig, mp: dict[str, str]) -> None:
     s = SCAFFOLD
     files = [
         (s / "CMakeLists.txt.in", stage / "CMakeLists.txt"),
+        (s / "CMakePresets.json.in", stage / "CMakePresets.json"),
         (s / "mspm0_base.cmake.in", stage / cfg.dev["base_cmake"]),
         (s / "README.md.in", stage / "README.md"),
         (s / ".gitignore.in", stage / ".gitignore"),
@@ -580,6 +834,8 @@ def write_scaffold(stage: Path, cfg: ProjectConfig, mp: dict[str, str]) -> None:
         (s / "user/docs/README.md.in", stage / "user/docs/README.md"),
         (s / "user/docs/SysConfig配置说明.md.in", stage / "user/docs/SysConfig配置说明.md"),
         (s / ".vscode/launch.json.in", stage / ".vscode/launch.json"),
+        (s / "tool/SysConfig_open_and_generate.bat.in",
+         stage / "tool/SysConfig_open_and_generate.bat"),
     ]
     for src, dst in files:
         copy_or_render(src, dst, mp)
@@ -605,15 +861,23 @@ def run_sysconfig(cfg: ProjectConfig, reporter: Reporter) -> int:
     script = cfg.target / "sysconfig" / f"{cfg.name}.syscfg"
     if not script.is_file():
         raise GenerationError("sysconfig", f"缺少 {script}")
-    cli = find_sysconfig(cfg) / ("sysconfig_cli.bat" if os.name == "nt" else "sysconfig_cli.sh")
+    cli = sysconfig_cli_path(find_sysconfig(cfg))
     sdk = find_sdk(cfg)
-    cmd = [str(cli), "--product", str(sdk / ".metadata" / "product.json"),
-           "--device", cfg.dev["chip"], "--package", cfg.package,
-           "--script", str(script), "--output", str(script.parent)]
+    cli_args = ["--product", str(sdk / ".metadata" / "product.json"),
+                "--device", cfg.dev["chip"], "--package", cfg.package,
+                "--script", str(script), "--output", str(script.parent)]
+    if cli is not None and os.name == "nt" and cli.suffix.lower() in (".bat", ".cmd"):
+        cmd = ["cmd", "/c", str(cli), *cli_args]
+    elif cli is not None:
+        cmd = [str(cli), *cli_args]
+    else:
+        cmd = ["<sysconfig_cli>", *cli_args]
     if cfg.no_sysconfig:
         reporter.info("跳过 SysConfig；手动命令：")
         reporter.info(" ".join(cmd))
         return cfg.dev["clock"]
+    if cli is None:
+        raise GenerationError("sysconfig", f"没找到 SysConfig CLI: {find_sysconfig(cfg)}")
 
     reporter.phase("SysConfig")
     rc, out = _run_streaming(cmd, cfg.target, reporter, cfg.target / "build" / "sysconfig.log")
@@ -637,8 +901,11 @@ def build_project(cfg: ProjectConfig, reporter: Reporter) -> bool:
         reporter.warn("跳过构建：--no-sysconfig 没有生成 ti_msp_dl_config.*")
         return False
     log = cfg.target / "build" / "new_project.log"
-    for cmd in (["cmake", "--preset", cfg.preset],
-                ["cmake", "--build", "--preset", cfg.preset]):
+    configure = ["cmake", "--preset", cfg.preset]
+    sdk_det = detect_sdk(cfg)
+    if sdk_det.valid and sdk_det.path:
+        configure.append(f"-DMSPM0_SDK_PATH={sdk_det.path.as_posix()}")
+    for cmd in (configure, ["cmake", "--build", "--preset", cfg.preset]):
         reporter.phase(" ".join(cmd))
         rc, out = _run_streaming(cmd, cfg.target, reporter, log)
         if rc != 0:
@@ -766,6 +1033,8 @@ def generate(cfg: ProjectConfig, reporter: Reporter | None = None) -> Generation
             rep.error(d.message)
         elif d.severity == "warning":
             rep.warn(d.message)
+        elif d.severity == "info":
+            rep.info(d.message)
     if any(d.severity == "error" for d in diagnostics):
         details = "\n".join(d.message for d in diagnostics if d.severity == "error")
         raise GenerationError("preflight", "预检失败", details=details)
@@ -797,6 +1066,7 @@ def generate(cfg: ProjectConfig, reporter: Reporter | None = None) -> Generation
         mp = mapping(cfg)
         patch_tool(stage, cfg, mp)
         write_scaffold(stage, cfg, mp)
+        patch_vscode_tasks(stage)
 
         ensure_m0bsp_submodule(stage, cfg, rep)
 
@@ -855,10 +1125,25 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, ProjectConfig]:
     p.add_argument("--tui", action="store_true")
     p.add_argument("--no-tui", action="store_true")
     p.add_argument("--plain", action="store_true")
+    p.add_argument("--config", default="")
+    p.add_argument("--no-config", action="store_true")
     a = p.parse_args(argv)
 
-    target = Path(a.target).expanduser() if a.target else Path(".")
-    name = a.name or (Path(a.target).expanduser().name if a.target else "")
+    target = Path(normalize_input_path(a.target)) if a.target else Path(".")
+    name = a.name or (target.name if a.target else "")
+    explicit: set[str] = set()
+    if a.target:
+        explicit.add("target")
+    for opt, key in (("--name", "name"), ("--device", "device"),
+                     ("--m0bsp-url", "m0bsp_url"), ("--m0bsp-ref", "m0bsp_ref"),
+                     ("--sdk", "sdk"), ("--sysconfig", "sysconfig"),
+                     ("--preset", "preset"), ("--svd", "svd")):
+        if any(x == opt or x.startswith(opt + "=") for x in argv):
+            explicit.add(key)
+    if a.no_sysconfig:
+        explicit.add("auto_sysconfig")
+    if a.no_build:
+        explicit.add("auto_build")
     cfg = ProjectConfig(
         target=target,
         name=name,
@@ -866,16 +1151,17 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, ProjectConfig]:
         package=a.package,
         m0bsp_url=a.m0bsp_url,
         m0bsp_ref=a.m0bsp_ref,
-        sdk=a.sdk,
-        sysconfig=a.sysconfig,
+        sdk=normalize_input_path(a.sdk),
+        sysconfig=normalize_input_path(a.sysconfig),
         preset=a.preset,
-        svd=a.svd,
+        svd=normalize_input_path(a.svd),
         no_sysconfig=a.no_sysconfig,
         no_build=a.no_build,
         dry_run=a.dry_run,
         check=a.check,
         verbose=a.verbose,
         target_provided=bool(a.target),
+        explicit=explicit,
     )
     return a, cfg
 
@@ -890,7 +1176,8 @@ def main(argv: list[str] | None = None) -> int:
     a, cfg = parse_args(argv)
     if a.tui and not a.no_tui:
         from new_project_tui import run_tui
-        return run_tui(cfg, plain=a.plain)
+        return run_tui(cfg, plain=a.plain, use_config=not a.no_config,
+                       config_file=a.config)
 
     if not a.target and not a.check:
         print("需要目标目录，或使用 --check；无参数运行可进入 TUI。")

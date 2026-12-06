@@ -1,10 +1,10 @@
 {
   "source_url": "https://github.com/Rh-i/ti_car.git",
   "source_ref": "main",
-  "source_commit": "034646e3b1186d3ee9ed9c7ec15c9b72bf1f6b67",
+  "source_commit": "8dbee34816c9b271899e85b7d9ca2638d8c4b6d3",
   "extracted_at": "2026-12-06",
   "m0bsp_url": "https://github.com/Rh-i/M0BSP.git",
-  "m0bsp_commit": "c4da178a1276d2ca6fc9357c71f4713836584637",
+  "m0bsp_commit": "f053a6809e112b99e0293ad681462833d9d1b913",
   "vendored": [
     ".clang-format",
     ".clangd",
@@ -149,6 +149,7 @@
   },
   "curated": [
     "scaffold/CMakeLists.txt.in",
+    "scaffold/CMakePresets.json.in",
     "scaffold/mspm0_base.cmake.in",
     "scaffold/README.md.in",
     "scaffold/.gitignore.in",
@@ -167,7 +168,8 @@
     "scaffold/user/app/app_task.cpp.in",
     "scaffold/user/app/task/app_tasks.hpp.in",
     "scaffold/user/docs/README.md.in",
-    "scaffold/user/docs/SysConfig配置说明.md.in"
+    "scaffold/user/docs/SysConfig配置说明.md.in",
+    "scaffold/tool/SysConfig_open_and_generate.bat.in"
   ],
   "excluded": [
     "tool/MSPM0G351X.svd",

@@ -27,6 +27,25 @@ class TextWidthTest(unittest.TestCase):
     def test_pad(self) -> None:
         self.assertEqual(text.display_width(text.pad("项目", 10)), 10)
 
+    def test_edit_layout_cjk_prompt(self) -> None:
+        prompt = "目标目录: "
+        buf = "/home/user/文档/very/long/path/with/中文/and/more"
+        for width in (24, 40, 80, 120):
+            for pos in (0, len(buf) // 2, len(buf)):
+                view, shown, col = text.edit_layout(prompt, buf, pos, width)
+                self.assertLessEqual(col, width - 1)
+                self.assertEqual(
+                    col,
+                    min(width - 1, text.display_width(prompt) + text.display_width(buf[view:pos])),
+                )
+                self.assertLessEqual(
+                    text.display_width(prompt) + text.display_width(shown), width - 1)
+
+    def test_edit_layout_no_wide_split(self) -> None:
+        _, shown, col = text.edit_layout("路径: ", "项目名称很长", 6, 12)
+        self.assertLessEqual(text.display_width("路径: ") + text.display_width(shown), 11)
+        self.assertLessEqual(col, 11)
+
 
 if __name__ == "__main__":
     unittest.main()

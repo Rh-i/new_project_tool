@@ -5,8 +5,8 @@
  * @note 本文件 + board_cfg.cpp + board_irq.cpp 是唯一出现 SysConfig 实例名的地方。
  */
 
-#ifndef BOARD_CFG_HPP
-#define BOARD_CFG_HPP
+#ifndef __BOARD_CFG_HPP__
+#define __BOARD_CFG_HPP__
 
 #include "ti_msp_dl_config.h" // IWYU pragma: keep
 
@@ -32,4 +32,4 @@ inline BspUart<64, 256> {{DEBUG_UART_OBJECT}};
 /** @brief 绑定调试串口；失败由 M0BSP_CHECK 停机 */
 void board_init();
 
-#endif /* BOARD_CFG_HPP */
+#endif /* __BOARD_CFG_HPP__ */

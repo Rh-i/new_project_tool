@@ -107,6 +107,15 @@ class OfflineGenerateTest(unittest.TestCase):
         self.assertFalse((target / "user/module/input.cpp").exists())
         self.assertTrue(os.access(target / "tool/JLink_flash.sh", os.X_OK))
         self.assertTrue(os.access(target / "tool/openocd-server", os.X_OK))
+        presets = json.loads((target / "CMakePresets.json").read_text(encoding="utf-8"))
+        base = next(p for p in presets["configurePresets"] if p.get("name") == "base")
+        self.assertIn("MSPM0_SDK_PATH", base["cacheVariables"])
+        tasks = (target / ".vscode/tasks.json").read_text(encoding="utf-8")
+        self.assertIn("SysConfig_open_and_generate.bat", tasks)
+        bat = (target / "tool/SysConfig_open_and_generate.bat").read_text(encoding="utf-8")
+        self.assertIn("TI_SYSCONFIG_DIR", bat)
+        self.assertIn("MSPM0_SDK_ROOT", bat)
+        self.assertNotIn("{{", bat)
 
     def test_generate_3519(self) -> None:
         target = self.base / "car3519"
@@ -131,12 +140,37 @@ class OfflineGenerateTest(unittest.TestCase):
                             "--m0bsp-url", self.m0bsp)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    @unittest.skipUnless(shutil.which("clang-format"), "clang-format missing")
+    def test_generated_cpp_format(self) -> None:
+        target = self.base / "fmt"
+        p = self.run_script(str(target), "--name", "fmt", "--device", "3519", *self.common())
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for f in sorted((target / "user").rglob("*")):
+            if f.suffix not in (".cpp", ".hpp", ".h"):
+                continue
+            fmt = subprocess.run(
+                ["clang-format", "--dry-run", "--Werror", "--style=file", str(f)],
+                cwd=str(target), text=True, capture_output=True,
+            )
+            self.assertEqual(fmt.returncode, 0, f"{f}\n{fmt.stderr}")
+
     def test_template_source(self) -> None:
         src = json.loads((ROOT / "templates/new_project/SOURCE.json").read_text(encoding="utf-8"))
         self.assertEqual(src["source_url"], "https://github.com/Rh-i/ti_car.git")
-        self.assertTrue(src["source_commit"])
+        self.assertTrue(src["source_commit"].startswith("8dbee34"))
+        self.assertTrue(src["m0bsp_commit"].startswith("f053a68"))
         self.assertTrue((ROOT / "templates/new_project/vendor/middlewares/FreeRTOS/tasks.c").is_file())
         self.assertFalse((ROOT / "templates/new_project/vendor/tool/MSPM0G351X.svd").exists())
+
+    def test_scaffold_presets_only_add_sdk_path(self) -> None:
+        vendor = json.loads(
+            (ROOT / "templates/new_project/vendor/CMakePresets.json").read_text(encoding="utf-8"))
+        raw = (ROOT / "templates/new_project/scaffold/CMakePresets.json.in").read_text(encoding="utf-8")
+        scaffold = json.loads(raw.replace("{{SDK_PATH_JSON}}", '""'))
+        for p in scaffold["configurePresets"]:
+            if p.get("name") == "base":
+                p["cacheVariables"].pop("MSPM0_SDK_PATH", None)
+        self.assertEqual(scaffold, vendor)
 
 
 class NoLocalCopyTest(unittest.TestCase):

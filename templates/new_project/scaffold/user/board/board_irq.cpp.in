@@ -1,6 +1,14 @@
 /**
  * @file board_irq.cpp
  * @brief 调试串口中断向量与 NVIC
+ *
+ * 契约：
+ *   - 库内不定义任何 *_IRQHandler；所有向量函数都在本文件手写。
+ *   - 外设级中断源由 SysConfig 配置，库 ISR 只消费。
+ *   - NVIC 使能/优先级/清 pending 全部在 board_irq_enable() 里完成；
+ *     每个向量末尾恰好一次 portYIELD_FROM_ISR(woken)。
+ *   - 漏写 handler 时启动文件的 weak Default_Handler 会死循环；
+ *     board_irq_enable() 用 NVIC_GetVector 与 Default_Handler 比较做运行期自检。
  */
 
 #include "board_irq.hpp"

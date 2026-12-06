@@ -43,6 +43,7 @@
     "tool/OpenOCD_flash.sh",
     "tool/OpenOCD_flash.bat",
     "tool/SysConfig_open_and_generate.sh",
+    "tool/SysConfig_open_and_generate.bat",
     "tool/openocd-server",
     "tool/README.md",
     ".vscode/tasks.json",

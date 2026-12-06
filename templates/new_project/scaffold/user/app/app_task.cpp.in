@@ -15,19 +15,19 @@
 
 namespace
 {
-constexpr UBaseType_t kCpuMonStack = 0x100U;
-constexpr UBaseType_t kCpuMonPrio  = 1U;
+constexpr UBaseType_t kCpuMonStack = 0x100U; ///< CPU 监控任务栈（StackType_t）
+constexpr UBaseType_t kCpuMonPrio  = 1U;     ///< 仅高于空闲任务
 } // namespace
 
 void app_init(void)
 {
+  /* 用户模块初始化（库内 bsp / device 已在 board_init() 完成） */
   module_init();
 
   /* 短启动横幅；<128 字节，避免调度器启动前阻塞在 TX StreamBuffer */
   debug_printf("\r\n[{{PROJECT}}] boot ok, build %s %s\r\n", __DATE__, __TIME__);
 
-  M0BSP_CHECK(xTaskCreate(cpu_monitor_task, "cpu_mon", kCpuMonStack, nullptr,
-                          kCpuMonPrio, nullptr) == pdPASS);
+  M0BSP_CHECK(xTaskCreate(cpu_monitor_task, "cpu_mon", kCpuMonStack, nullptr, kCpuMonPrio, nullptr) == pdPASS);
 
   /* 业务任务请在 user/app/task/ 下实现，并在这里创建 */
 }

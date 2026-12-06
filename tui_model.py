@@ -32,7 +32,8 @@ class Field:
 
 
 class FormModel:
-    def __init__(self, cfg: core.ProjectConfig | None = None) -> None:
+    def __init__(self, cfg: core.ProjectConfig | None = None,
+                 saved: dict | None = None) -> None:
         if cfg is None:
             name = "m0bsp_project"
             cfg = core.ProjectConfig(target=Path.cwd() / name, name=name,
@@ -47,15 +48,104 @@ class FormModel:
         self._target_auto = auto_target
         self.auto_sysconfig = not cfg.no_sysconfig
         self.auto_build = not cfg.no_build and self.auto_sysconfig
-        if not self.cfg.sdk:
-            self.cfg.sdk = str(core.find_sdk(self.cfg))
-        if not self.cfg.sysconfig:
-            self.cfg.sysconfig = str(core.find_sysconfig(self.cfg))
+        self.sdk_source = ""
+        self.sysconfig_source = ""
+        if saved:
+            self.apply_saved(saved)
+        self._refresh_detection()
         self.focus = 0
         self.scroll = 0
         self.errors: dict[str, str] = {}
         self.note = ""
+        self.config_path = ""
         self.fields = self._build_fields()
+
+    def _refresh_detection(self) -> None:
+        if not self.cfg.sdk:
+            det = core.detect_sdk(self.cfg, use_explicit=False)
+            if det.path:
+                self.cfg.sdk = str(det.path)
+            self.sdk_source = det.source if det.valid else f"{det.source}（未找到）"
+        else:
+            det = core.detect_sdk(self.cfg)
+            self.sdk_source = "手动" if det.valid else "手动（无效）"
+        if not self.cfg.sysconfig:
+            det = core.detect_sysconfig(self.cfg, use_explicit=False)
+            if det.path:
+                self.cfg.sysconfig = str(det.path)
+            self.sysconfig_source = det.source if det.valid else f"{det.source}（未找到）"
+        else:
+            det = core.detect_sysconfig(self.cfg)
+            self.sysconfig_source = "手动" if det.valid else "手动（无效）"
+
+    def redetect(self) -> None:
+        self.cfg.sdk = ""
+        self.cfg.sysconfig = ""
+        self._refresh_detection()
+        for key, source in (("sdk", self.sdk_source), ("sysconfig", self.sysconfig_source)):
+            f = self.by_key(key)
+            if f:
+                f.help = f"MSPM0 SDK 根目录；来源：{source}" if key == "sdk" else f"SysConfig 安装目录；来源：{source}"
+        self.validate_field("sdk")
+        self.validate_field("sysconfig")
+
+    def apply_saved(self, data: dict) -> None:
+        explicit = self.cfg.explicit
+
+        def s(key: str, default: str = "") -> str:
+            v = data.get(key, default)
+            return v if isinstance(v, str) else default
+
+        if "name" not in explicit and "target" not in explicit and s("name"):
+            self.cfg.name = s("name")
+        if "target" not in explicit and "name" not in explicit:
+            target_auto = data.get("target_auto")
+            if target_auto is True or (target_auto is None and not s("target")):
+                self._target_auto = True
+                self.cfg.target = Path.cwd() / self.cfg.name
+            elif s("target"):
+                self.cfg.target = Path(s("target")).expanduser()
+                self._target_auto = False
+        if "device" not in explicit and s("device") in core.DEVICES:
+            self.cfg.device = s("device")
+        if "m0bsp_url" not in explicit and s("m0bsp_url"):
+            self.cfg.m0bsp_url = s("m0bsp_url")
+        if "m0bsp_ref" not in explicit:
+            self.cfg.m0bsp_ref = s("m0bsp_ref")
+        if "preset" not in explicit and s("preset") in ("Debug", "Release", "RelWithDebInfo"):
+            self.cfg.preset = s("preset")
+        if "svd" not in explicit and s("svd"):
+            self.cfg.svd = s("svd")
+        if "auto_sysconfig" not in explicit and isinstance(data.get("auto_sysconfig"), bool):
+            self.auto_sysconfig = data["auto_sysconfig"]
+        if "auto_build" not in explicit and isinstance(data.get("auto_build"), bool):
+            self.auto_build = data["auto_build"] and self.auto_sysconfig
+        # 无效的保存路径不直接使用，交给自动检测
+        if "sdk" not in explicit:
+            sdk = s("sdk")
+            sdk_p = Path(sdk).expanduser() if sdk else None
+            self.cfg.sdk = sdk if sdk_p and core._valid_sdk(sdk_p) else ""
+        if "sysconfig" not in explicit:
+            sysconfig = s("sysconfig")
+            sys_p = Path(sysconfig).expanduser() if sysconfig else None
+            self.cfg.sysconfig = (sysconfig if sys_p and core._valid_sysconfig(sys_p)
+                                  else "")
+
+    def save_data(self) -> dict:
+        return {
+            "name": self.cfg.name,
+            "target": str(self.cfg.target),
+            "target_auto": self._target_auto,
+            "device": self.cfg.device,
+            "m0bsp_url": self.cfg.m0bsp_url,
+            "m0bsp_ref": self.cfg.m0bsp_ref,
+            "preset": self.cfg.preset,
+            "auto_sysconfig": self.auto_sysconfig,
+            "auto_build": self.auto_build,
+            "sdk": self.cfg.sdk,
+            "sysconfig": self.cfg.sysconfig,
+            "svd": self.cfg.svd,
+        }
 
     # ---- 字段定义 ---------------------------------------------------------
     def _build_fields(self) -> list[Field]:
@@ -112,11 +202,15 @@ class FormModel:
                   "SysConfig 关闭时自动关闭",
                   get=lambda m: "on" if m.auto_build else "off",
                   set=lambda m, v: m._set_auto_build(v == "on")),
-            Field("sdk", "SDK 路径", "环境", PATH, "MSPM0 SDK 根目录",
-                  get=lambda m: m.cfg.sdk, set=set_("sdk"), validator=valid_dir_if_set),
-            Field("sysconfig", "SysConfig 路径", "环境", PATH, "SysConfig 安装目录",
+            Field("sdk", "SDK 路径", "环境", PATH,
+                  f"MSPM0 SDK 根目录；来源：{self.sdk_source}",
+                  get=lambda m: m.cfg.sdk, set=set_("sdk"), validator=valid_sdk_if_set),
+            Field("sysconfig", "SysConfig 路径", "环境", PATH,
+                  f"SysConfig 安装目录；来源：{self.sysconfig_source}",
                   get=lambda m: m.cfg.sysconfig, set=set_("sysconfig"),
-                  validator=valid_dir_if_set),
+                  validator=valid_sysconfig_if_set),
+            Field("redetect", "[ 重新检测 ]", "环境", ACTION,
+                  "重新扫描 TI SDK / SysConfig 常见安装目录"),
             Field("svd", "SVD（可选）", "环境", PATH, "只写 launch.json，不复制",
                   get=lambda m: m.cfg.svd, set=set_("svd"), validator=valid_file_if_set),
             Field("task_info", "任务", "固定策略", INFO,
@@ -179,6 +273,8 @@ class FormModel:
     def set_text(self, key: str, value: str) -> None:
         f = self.by_key(key)
         if f and f.set:
+            if f.kind == PATH:
+                value = core.normalize_input_path(value)
             f.set(self, value)
             self.validate_field(key)
 
@@ -227,7 +323,9 @@ class FormModel:
             f"调试串口：{cfg.dev['uart']['name']}（{cfg.dev['uart']['pins']}）",
             f"任务：仅 M0BSP cpu_monitor_task",
             f"M0BSP：{cfg.m0bsp_url} @ {ref}",
-            f"SysConfig：{'自动' if self.auto_sysconfig else '跳过'}   构建：{'自动' if self.auto_build else '跳过'}",
+            f"TI SDK：{cfg.sdk or '(未找到)'}",
+            f"SysConfig：{cfg.sysconfig or '(未找到)'}（{'自动' if self.auto_sysconfig else '跳过'}）",
+            f"构建：{'自动' if self.auto_build else '跳过'}",
             f"模板：ti_car@{core.template_commit()}",
         ]
 
@@ -273,14 +371,37 @@ def valid_url(v: str) -> str | None:
 def valid_dir_if_set(v: str) -> str | None:
     if not v.strip():
         return None
-    if not Path(v).expanduser().is_dir():
+    if not Path(core.normalize_input_path(v)).expanduser().is_dir():
         return "目录不存在"
+    return None
+
+
+def valid_sdk_if_set(v: str) -> str | None:
+    if not v.strip():
+        return None
+    p = Path(core.normalize_input_path(v)).expanduser()
+    if not p.is_dir():
+        return "SDK 目录不存在"
+    if not core._valid_sdk(core._resolve_sdk_dir(p)):
+        return "不是有效 SDK（缺 source/ti/driverlib 或 .metadata/product.json）"
+    return None
+
+
+def valid_sysconfig_if_set(v: str) -> str | None:
+    if not v.strip():
+        return None
+    p = Path(core.normalize_input_path(v)).expanduser()
+    if not p.exists():
+        return "SysConfig 目录不存在"
+    p = core._resolve_sysconfig_dir(p)
+    if core.sysconfig_cli_path(p) is None:
+        return "不是有效 SysConfig（缺 sysconfig_cli.sh/.bat）"
     return None
 
 
 def valid_file_if_set(v: str) -> str | None:
     if not v.strip():
         return None
-    if not Path(v).expanduser().is_file():
+    if not Path(core.normalize_input_path(v)).expanduser().is_file():
         return "文件不存在"
     return None

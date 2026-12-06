@@ -210,7 +210,8 @@ extern volatile unsigned long CPU_RunTime;
   if ((x) == 0)               \
   {                           \
     taskDISABLE_INTERRUPTS(); \
-    for (;;);                 \
+    for (;;)                  \
+      ;                       \
   }
 
 /******************************************************************************/

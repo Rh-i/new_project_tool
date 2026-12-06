@@ -59,6 +59,12 @@ cmake --build --preset Debug
 - `[🧩 生成配置]`：只跑 CLI。
 - 生成物（`ti_msp_dl_config.*`、`device*.lds`、`device.opt`）提交进仓库，不要手改。
 - 新增外设时同步：`sysconfig/`、`user/board/board_cfg.*`、`user/board/board_irq.cpp`。
+- 生成器把检测到的 SDK 路径写入 `CMakePresets.json` 的 `MSPM0_SDK_PATH`，
+  SysConfig/SDK 路径写入 `tool/SysConfig_open_and_generate.sh`（Linux）/ `.bat`（Windows）默认值；
+  换机时改这两处或重新生成。
+- Windows 下 `[⚙️ SysConfig]` / `[🧩 生成配置]` 任务使用 `tool/SysConfig_open_and_generate.bat`，不依赖 bash。
+- Windows 调试建议用 J-Link；CMSIS-DAP 的 `tool/openocd-server` 仍是 bash 启动器，
+  需要把 `launch.json` 的 `serverpath` 手动指向 `openocd.exe`。
 
 ## 5. 烧录 / 调试
 

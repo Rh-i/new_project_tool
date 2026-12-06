@@ -4,7 +4,8 @@
 只保留一个调试串口和 M0BSP 的 `cpu_monitor_task`。
 
 - 模板随本仓库 git 版本化：`templates/new_project/{vendor,scaffold}`。
-- 模板来源：`https://github.com/Rh-i/ti_car.git`，当前提取 commit 记录在 `templates/new_project/SOURCE.json`。
+- 模板来源：`https://github.com/Rh-i/ti_car.git`，当前提取 commit 记录在 `templates/new_project/SOURCE.json`
+  （当前为 `8dbee34`，M0BSP pin `f053a68`）。
 - **生成时只复制本仓库模板**；不读取/复制本地 `../ti_car`。
 - M0BSP 通过 **git submodule** 拉取，默认 pin 到 ticar 记录的 commit（可用 `--m0bsp-ref` 覆盖）。
 - 支持 `3519`（实板）和 `3507`（仅编译验证）；两者都只保留调试串口。
@@ -41,8 +42,8 @@ bash tool/JLink_flash.sh Debug
 
 | 项 | 默认 | 覆盖 |
 | --- | --- | --- |
-| SDK | `~/ti/mspm0_sdk_2_10_00_04`（Windows `C:/ti/...`） | `--sdk` / `MSPM0_SDK_ROOT` |
-| SysConfig | `~/ti/sysconfig_1.27.0`（Windows `D:/CCS/sysconfig`） | `--sysconfig` / `TI_SYSCONFIG_DIR` |
+| SDK | 自动检测 `~/ti/mspm0_sdk_*`、`/opt/ti/...`、`C:/ti/mspm0_sdk_*` 等 | `--sdk` / `MSPM0_SDK_ROOT` / TUI |
+| SysConfig | 自动检测 `~/ti/sysconfig_*`、`~/ti/ccs*/...`、`C:/ti/sysconfig_*`、`D:/CCS/sysconfig` | `--sysconfig` / `TI_SYSCONFIG_DIR` / TUI |
 | M0BSP | `https://github.com/Rh-i/M0BSP.git` | `--m0bsp-url` |
 | M0BSP ref | `SOURCE.json.m0bsp_commit` | `--m0bsp-ref` |
 | FreeRTOS / tool | 随本仓库模板 | 不提供本地源覆盖 |
@@ -53,13 +54,49 @@ bash tool/JLink_flash.sh Debug
 ## TUI
 
 无参数且 stdin/stdout 都是 TTY 时进入 curses 界面；`--tui --plain` 或非 TTY 使用行式菜单。
+Windows 的 Python 标准库没有 curses：默认自动使用行式菜单（含分组、校验、确认、进度、路径规范化/目录浏览）；
+安装 `windows-curses` 后也可使用 curses 界面。
 
 - 分组：项目 / 生成 / 环境 / 固定策略 / 动作。
 - `↑↓` / `j k` 移动，`Tab` 下一个，`Enter` 编辑/执行，`Space` 切换，`Esc` 取消。
-- `c` 预检、`g` 生成、`?` 帮助、`q` 退出。
+- `c` 预检、`r` 重新检测 SDK/SysConfig、`g` 生成、`?` 帮助、`q` 退出。
 - 生成前有确认页；生成中显示步骤/日志；结束后显示成功/失败与下一步。
 - 字段校验：项目名 C 标识符、目标目录为空/不存在、M0BSP URL、SDK/SysConfig/SVD 路径。
 - 任务/外设固定为“仅 cpu_monitor / 仅调试串口”，TUI 中只读展示。
+- 路径输入：`Tab` 补全、公共前缀/候选列表；`Ctrl-O`/`F2` 目录浏览器；支持 `~`、环境变量、
+  Windows 引号路径（“复制为路径”）。行式菜单输入路径时可输入 `b` 打开简化目录浏览。
+- TUI 会记住上次配置（见下节），启动自动加载，退出/生成后保存。
+
+## 本地配置
+
+TUI 默认读取/保存：
+
+- Linux：`$XDG_CONFIG_HOME/new_project_tool/config.json`（默认 `~/.config/...`）
+- Windows：`%APPDATA%/new_project_tool/config.json`
+- macOS：`~/Library/Application Support/new_project_tool/config.json`
+
+JSON 文本，可用任意编辑器修改；保存项目名、目标目录、器件、M0BSP URL/ref、预设、
+自动 SysConfig/构建、SDK/SysConfig/SVD 路径。可用 `NEW_PROJECT_TOOL_CONFIG`、
+`--config <path>` 覆盖路径，或 `--no-config` 禁用。配置文件损坏会回退默认并保留 `.bak`。
+
+## SDK / SysConfig 检测
+
+- 优先级：显式 `--sdk`/`--sysconfig` → 环境变量 → 常见安装目录 → 平台默认。
+- 目录可填 SDK 根目录或它的父目录（自动选最高版本子目录）；SysConfig 可填目录或 CLI 文件。
+- TUI 启动自动填充；`r` 或 `[ 重新检测 ]` 重新扫描。
+- 生成时把有效 SDK 路径写入生成工程的 `CMakePresets.json`（`MSPM0_SDK_PATH`），
+  SysConfig/SDK 路径写入 `tool/SysConfig_open_and_generate.sh` 默认值；VS Code 和命令行可直接编译。
+- 编译器仍是 ARM GNU `arm-none-eabi-gcc` + PATH，不写入配置。
+
+## Windows
+
+- 生成器本身是跨平台 Python；SDK/SysConfig 路径检测、路径规范化和 git submodule 均支持 Windows。
+- TUI：Windows 标准库没有 curses，默认使用行式菜单（含分组、校验、确认、进度、路径浏览）；
+  可选 `pip install windows-curses` 使用完整 curses 界面。
+- 生成工程：`[⚙️ SysConfig]` / `[🧩 生成配置]` 任务在 Windows 下走
+  `tool/SysConfig_open_and_generate.bat`；J-Link/OpenOCD 烧录走 `.bat`。
+- CMSIS-DAP 调试配置里的 `tool/openocd-server` 仍是 bash 启动器；Windows 建议用 J-Link 调试，
+  或手动把 `launch.json` 的 `serverpath` 指向 `openocd.exe`。
 
 ## 生成工程结构
 
@@ -104,7 +141,8 @@ python3 -m unittest discover -s tests
 
 - 离线测试：临时 git 仓库作 M0BSP fixture（`file://`），不依赖本地 ti_car / SDK / SysConfig。
 - 断言布局、任务/外设策略、sysconfig 模块、器件串、工具可执行位、模板完整性。
-- 完整 3519/3507 生成 + 编译需要 SDK/SysConfig/工具链；本机已验证通过。
+- 完整 3519/3507 生成 + 编译需要 SDK/SysConfig/工具链；本机已验证通过（M0BSP `f053a68`）。
+- 新增 TUI 编辑布局、路径补全、配置持久化、SDK/SysConfig 检测测试。
 
 ## 与旧版的差异
 

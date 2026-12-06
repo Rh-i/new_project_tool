@@ -13,6 +13,7 @@ from pathlib import Path
 
 import new_project as core
 import tui_model as model
+import tui_path as tpath
 import tui_text as text
 
 
@@ -238,9 +239,69 @@ def _draw_form(stdscr, form: model.FormModel) -> None:
     if form.note:
         _put(stdscr, h - 2, 0, form.note, _attr("warn"), w)
     _put(stdscr, h - 1, 0,
-         "↑↓/j k 移动  Tab 下一个  Enter 编辑/执行  Space 切换  c 预检  g 生成  ? 帮助  q 退出",
+         "↑↓/j k 移动  Tab 下一个  Enter 编辑  Space 切换  c 预检  r 重检  g 生成  ? 帮助  q 退出",
          _attr("dim"), w)
     stdscr.refresh()
+
+
+def _draw_completions(stdscr, candidates: list[str], selected: int,
+                      bottom: int, width: int) -> None:
+    if not candidates:
+        return
+    count = min(6, len(candidates))
+    start = max(0, min(selected - count // 2, len(candidates) - count))
+    top = max(2, bottom - count)
+    # 先清空固定 6 行区域：候选变短/变少时不能靠覆盖写，否则会留下旧后缀
+    for y in range(max(2, bottom - 6), bottom):
+        stdscr.move(y, 0)
+        stdscr.clrtoeol()
+    for i in range(count):
+        idx = start + i
+        attr = _attr("selected") if idx == selected else _attr("normal")
+        _put(stdscr, top + i, 1, text.truncate(candidates[idx], width - 2), attr, width)
+
+
+def _browse(stdscr, start: str, want_file: bool) -> Path | None:
+    """简单目录浏览器；返回选中的目录/文件，Esc 返回 None。"""
+    import curses
+    start_path = Path(tpath.normalize_path(start)).expanduser() if start else Path.cwd()
+    browser = tpath.DirectoryBrowser(start_path, want_file=want_file)
+    while True:
+        h, w = stdscr.getmaxyx()
+        stdscr.erase()
+        _put(stdscr, 0, 0, "选择目录" + (" / 文件" if want_file else ""), _attr("title"), w)
+        _put(stdscr, 1, 0, text.truncate(str(browser.path), w - 2), _attr("dim"), w)
+        _put(stdscr, 2, 0, "Enter 进入目录    Space 选择当前目录/文件    ←/Backspace 上级    Esc 取消",
+             _attr("dim"), w)
+        rows = max(1, h - 5)
+        start_i = max(0, min(browser.index - rows // 2, max(0, len(browser.entries) - rows)))
+        for i, p in enumerate(browser.entries[start_i:start_i + rows]):
+            idx = start_i + i
+            label = p.name + ("/" if p.is_dir() else "")
+            attr = _attr("selected") if idx == browser.index else _attr("normal")
+            _put(stdscr, 3 + i, 2, text.truncate(label, w - 4), attr, w)
+        _put(stdscr, h - 1, 0, "↑↓ 移动   Enter 进入   Space 选择   Esc 取消", _attr("dim"), w)
+        stdscr.refresh()
+        try:
+            ch = stdscr.get_wch()
+        except curses.error:
+            continue
+        if ch == "\x1b":
+            return None
+        if ch in (curses.KEY_UP, "k"):
+            browser.move(-1)
+        elif ch in (curses.KEY_DOWN, "j"):
+            browser.move(1)
+        elif ch in (curses.KEY_BACKSPACE, curses.KEY_LEFT, "\x7f", "\b"):
+            browser.parent()
+        elif ch in ("\n", "\r") or ch == curses.KEY_ENTER:
+            got = browser.enter()
+            if got is not None:
+                return got
+        elif ch == " ":
+            return browser.select()
+        elif ch == "q":
+            return None
 
 
 def _edit(stdscr, form: model.FormModel, f: model.Field) -> None:
@@ -248,30 +309,87 @@ def _edit(stdscr, form: model.FormModel, f: model.Field) -> None:
     h, w = stdscr.getmaxyx()
     buf = form.value(f)
     pos = len(buf)
-    view = 0
+    candidates: list[str] = []
+    comp_sel = 0
+    comp_active = False
+    popup_drawn = False
+    is_path = f.kind == model.PATH
+    want_dir = f.key in ("target", "sdk", "sysconfig")
+    extra: list[Path] = []
+    if f.key == "sdk":
+        extra = core.detect_sdk(form.cfg, use_explicit=False).candidates
+    elif f.key == "sysconfig":
+        extra = core.detect_sysconfig(form.cfg, use_explicit=False).candidates
+
     curses.curs_set(1)
     try:
         while True:
             prompt = f"{f.label}: "
-            avail = max(10, w - len(prompt) - 2)
-            if pos < view:
-                view = pos
-            while text.display_width(buf[view:pos]) > avail - 1:
-                view += 1
-            shown = text.truncate(buf[view:], avail)
+            view, shown, col = text.edit_layout(prompt, buf, pos, w)
+            if popup_drawn and not comp_active:
+                # 恢复被候选弹窗覆盖的表单，避免留下空白/残影
+                _draw_form(stdscr, form)
+                popup_drawn = False
             stdscr.move(h - 2, 0)
             stdscr.clrtoeol()
             _put(stdscr, h - 2, 0, prompt + shown, _attr("normal"), w)
-            col = len(prompt) + text.display_width(buf[view:pos])
-            stdscr.move(h - 2, min(w - 2, col))
+            if comp_active:
+                _draw_completions(stdscr, candidates, comp_sel, h - 3, w)
+                popup_drawn = True
+            stdscr.move(h - 2, col)
             stdscr.refresh()
 
             try:
                 ch = stdscr.get_wch()
             except curses.error:
                 continue
+
+            if comp_active:
+                if ch in (curses.KEY_UP, "k"):
+                    comp_sel = (comp_sel - 1) % len(candidates)
+                    continue
+                if ch in (curses.KEY_DOWN, "j"):
+                    comp_sel = (comp_sel + 1) % len(candidates)
+                    continue
+                if ch == "\t":
+                    comp_sel = (comp_sel + 1) % len(candidates)
+                    continue
+                if ch in ("\n", "\r") or ch == curses.KEY_ENTER:
+                    buf = candidates[comp_sel]
+                    pos = len(buf)
+                    comp_active = False
+                    continue
+                if ch == "\x1b":
+                    comp_active = False
+                    continue
+                comp_active = False
+
+            if ch == "\t" and is_path:
+                candidates = tpath.complete_path(buf, want_dir=want_dir, extra=extra)
+                if len(candidates) == 1:
+                    buf = candidates[0]
+                    pos = len(buf)
+                elif candidates:
+                    cp = tpath.common_prefix(candidates)
+                    if len(cp) > len(buf):
+                        buf = cp
+                        pos = len(buf)
+                    else:
+                        comp_sel = 0
+                        comp_active = True
+                continue
+            if ch in ("\x0f", curses.KEY_F2) and is_path:
+                chosen = _browse(stdscr, buf, want_file=(f.key == "svd"))
+                # 目录浏览器全屏绘制过；返回后必须恢复表单，否则会残留目录列表
+                _draw_form(stdscr, form)
+                if chosen is not None:
+                    buf = str(chosen) + ("/" if chosen.is_dir() else "")
+                    pos = len(buf)
+                continue
+
             if ch in ("\n", "\r") or ch == curses.KEY_ENTER:
-                form.set_text(f.key, buf)
+                value = tpath.normalize_path(buf) if is_path else buf
+                form.set_text(f.key, value)
                 return
             if ch == "\x1b":
                 return
@@ -445,7 +563,10 @@ def _curses_main(stdscr, form: model.FormModel) -> int:
             elif f.kind in (model.BOOL, model.CHOICE):
                 form.toggle()
             elif f.kind == model.ACTION:
-                if f.key == "check":
+                if f.key == "redetect":
+                    form.redetect()
+                    form.note = f"已重新检测：SDK {form.sdk_source} / SysConfig {form.sysconfig_source}"
+                elif f.key == "check":
                     form.note = ""
                     if form.validate_all():
                         form.note = "请先修正标红字段"
@@ -487,11 +608,16 @@ def _curses_main(stdscr, form: model.FormModel) -> int:
                 form.note = "请先修正标红字段"
                 continue
             _draw_diags(stdscr, "预检结果", _preflight(form.to_config()))
+        elif ch == "r":
+            form.redetect()
+            form.note = f"已重新检测：SDK {form.sdk_source} / SysConfig {form.sysconfig_source}"
         elif ch == "?":
             _draw_diags(stdscr, "按键说明", [
                 core.Diagnostic("info", "keys", "↑↓/j k：移动；Tab：下一个；Enter：编辑/执行"),
                 core.Diagnostic("info", "keys", "Space：切换；c：预检；g：生成；q：退出"),
                 core.Diagnostic("info", "keys", "Esc：取消编辑/返回；resize：自动重绘"),
+                core.Diagnostic("info", "edit", "编辑路径：Tab 补全、Ctrl-O/F2 目录浏览、Ctrl-U 清空"),
+                core.Diagnostic("info", "config", f"配置文件：{form.config_path or '(未启用)'}"),
             ])
         elif ch == "q":
             return 0
@@ -502,10 +628,60 @@ def _curses_main(stdscr, form: model.FormModel) -> int:
 # ==============================================================================
 
 
+def _clear_console() -> None:
+    if not sys.stdout.isatty() or os.environ.get("TERM") == "dumb":
+        return
+    if os.name == "nt":
+        os.system("cls")
+    else:
+        print("\033[2J\033[H", end="")
+
+
+def _pause(msg: str = "按 Enter 返回菜单...") -> None:
+    if not sys.stdin.isatty():
+        return
+    try:
+        input(msg)
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
+def _plain_browse(start: str, want_file: bool) -> str:
+    browser = tpath.DirectoryBrowser(Path(tpath.normalize_path(start)).expanduser()
+                                     if start else Path.cwd(), want_file=want_file)
+    while True:
+        _clear_console()
+        print(f"\n目录: {browser.path}")
+        for i, p in enumerate(browser.entries, 1):
+            print(f" {i:2}) {p.name}{'/' if p.is_dir() else ''}")
+        print(" 编号=进入目录/选择文件   s=选择当前目录   u=上级   q=取消")
+        try:
+            choice = input("> ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return ""
+        if choice in ("q", ""):
+            return ""
+        if choice in ("u", ".."):
+            browser.parent()
+            continue
+        if choice == "s":
+            return str(browser.path)
+        if choice.isdigit():
+            n = int(choice) - 1
+            if 0 <= n < len(browser.entries):
+                browser.index = n
+                got = browser.enter()
+                if got is not None:
+                    return str(got)
+
+
 def _run_plain(form: model.FormModel) -> int:
     while True:
+        _clear_console()
         print("\n=== new_project_tool ===")
         print(f"模板: ti_car@{core.template_commit()}（本仓库模板，无本地 ti_car 依赖）")
+        if form.config_path:
+            print(f"配置: {form.config_path}")
         numbered: list[model.Field] = []
         for section in form.sections():
             print(f"\n[{section}]")
@@ -521,31 +697,39 @@ def _run_plain(form: model.FormModel) -> int:
                     print(f" {idx:2}) {f.label}")
                 else:
                     print(f" {idx:2}) {f.label:<20} {val}")
-        print(" c) 预检    g) 生成    q) 退出")
+        print(" c) 预检    r) 重新检测 SDK/SysConfig    g) 生成    q) 退出")
         try:
             choice = input("> ").strip()
         except (EOFError, KeyboardInterrupt):
             return 0
         if choice in ("q", "quit"):
             return 0
+        if choice == "r":
+            form.redetect()
+            print(f"  已重新检测：SDK {form.sdk_source} / SysConfig {form.sysconfig_source}")
+            continue
         if choice == "c":
             if form.validate_all():
                 for k, v in form.errors.items():
                     print(f"  ❌ {k}: {v}")
+                _pause()
                 continue
             for d in _preflight(form.to_config()):
                 print("  " + _short_diag(d))
+            _pause()
             continue
         if choice == "g":
             if form.validate_all():
                 for k, v in form.errors.items():
                     print(f"  ❌ {k}: {v}")
+                _pause()
                 continue
             cfg = form.to_config()
             diags = _preflight(cfg)
             if _has_errors(diags):
                 for d in diags:
                     print("  " + _short_diag(d))
+                _pause()
                 continue
             print("\n--- 确认 ---")
             for line in form.summary_lines():
@@ -566,9 +750,11 @@ def _run_plain(form: model.FormModel) -> int:
                     print(f"日志: {exc.log_path}")
                 if exc.details:
                     print("\n".join(exc.details.strip().splitlines()[-12:]))
+                _pause()
                 continue
             print(f"\n✅ 完成：{res.target}")
             print(f"   cd {res.target} && cmake --preset {cfg.preset} && cmake --build --preset {cfg.preset}")
+            _pause()
             continue
         if not choice.isdigit():
             continue
@@ -578,10 +764,14 @@ def _run_plain(form: model.FormModel) -> int:
         f = numbered[n]
         if f.kind in (model.TEXT, model.PATH):
             try:
-                s = input(f"{f.label} [{form.value(f)}]: ").strip()
+                s = input(f"{f.label} [{form.value(f)}]{'（b 浏览目录）' if f.kind == model.PATH else ''}: ").strip()
             except (EOFError, KeyboardInterrupt):
                 return 0
+            if s.lower() == "b" and f.kind == model.PATH:
+                s = _plain_browse(form.value(f), want_file=(f.key == "svd"))
             if s:
+                if f.kind == model.PATH:
+                    s = tpath.normalize_path(s)
                 form.set_text(f.key, s)
         elif f.kind in (model.BOOL, model.CHOICE):
             form.focus = form.fields.index(f)
@@ -589,38 +779,55 @@ def _run_plain(form: model.FormModel) -> int:
         elif f.kind == model.ACTION:
             if f.key == "quit":
                 return 0
-            if f.key == "check":
+            if f.key == "redetect":
+                form.redetect()
+                print(f"  已重新检测：SDK {form.sdk_source} / SysConfig {form.sysconfig_source}")
+            elif f.key == "check":
                 if form.validate_all():
                     for k, v in form.errors.items():
                         print(f"  ❌ {k}: {v}")
                     continue
                 for d in _preflight(form.to_config()):
                     print("  " + _short_diag(d))
+                _pause()
             elif f.key == "generate":
                 print("  请使用 g 生成（带确认）")
 
 
-def run_tui(cfg: core.ProjectConfig | None = None, plain: bool = False) -> int:
-    form = model.FormModel(cfg)
-    if plain:
-        return _run_plain(form)
-    if not (sys.stdin.isatty() and sys.stdout.isatty()) or os.environ.get("TERM") == "dumb":
-        print("非交互终端，使用行式菜单。")
-        return _run_plain(form)
+def run_tui(cfg: core.ProjectConfig | None = None, plain: bool = False,
+            use_config: bool = True, config_file: str = "") -> int:
+    import config_store
+    path = Path(config_file).expanduser() if config_file else None
+    saved = config_store.load(path) if use_config else {}
+    form = model.FormModel(cfg, saved=saved)
+    form.config_path = str(path or config_store.config_path()) if use_config else "(已禁用)"
     try:
-        locale.setlocale(locale.LC_ALL, "")
-        import curses  # noqa: F401
-    except Exception as exc:  # noqa: BLE001
-        print(f"curses 不可用（{exc}），使用行式菜单。")
-        return _run_plain(form)
-    try:
-        return int(curses.wrapper(_curses_main, form) or 0)
-    except KeyboardInterrupt:
-        return 0
-    except Exception as exc:  # noqa: BLE001
-        # curses 初始化/绘制失败才回退；生成错误已在 UI 内处理。
-        print(f"curses 界面异常（{exc}），使用行式菜单。")
-        return _run_plain(form)
+        if plain:
+            return _run_plain(form)
+        if not (sys.stdin.isatty() and sys.stdout.isatty()) or os.environ.get("TERM") == "dumb":
+            print("非交互终端，使用行式菜单。")
+            return _run_plain(form)
+        try:
+            locale.setlocale(locale.LC_ALL, "")
+            import curses  # noqa: F401
+        except Exception as exc:  # noqa: BLE001
+            hint = "；Windows 可 pip install windows-curses 启用完整界面" if os.name == "nt" else ""
+            print(f"curses 不可用（{exc}），使用行式菜单{hint}。")
+            return _run_plain(form)
+        try:
+            return int(curses.wrapper(_curses_main, form) or 0)
+        except KeyboardInterrupt:
+            return 0
+        except Exception as exc:  # noqa: BLE001
+            # curses 初始化/绘制失败才回退；生成错误已在 UI 内处理。
+            print(f"curses 界面异常（{exc}），使用行式菜单。")
+            return _run_plain(form)
+    finally:
+        if use_config:
+            try:
+                config_store.save(form.save_data(), path)
+            except Exception as exc:  # noqa: BLE001
+                print(f"⚠ 保存 TUI 配置失败: {exc}")
 
 
 if __name__ == "__main__":

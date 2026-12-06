@@ -157,6 +157,7 @@ def _write_source(commit: str, m0bsp: str, hashes: dict[str, str], url: str, ref
         "vendored_sha256": hashes,
         "curated": [
             "scaffold/CMakeLists.txt.in",
+            "scaffold/CMakePresets.json.in",
             "scaffold/mspm0_base.cmake.in",
             "scaffold/README.md.in",
             "scaffold/.gitignore.in",
@@ -176,6 +177,7 @@ def _write_source(commit: str, m0bsp: str, hashes: dict[str, str], url: str, ref
             "scaffold/user/app/task/app_tasks.hpp.in",
             "scaffold/user/docs/README.md.in",
             "scaffold/user/docs/SysConfig配置说明.md.in",
+            "scaffold/tool/SysConfig_open_and_generate.bat.in",
         ],
         "excluded": [
             "tool/MSPM0G351X.svd",
@@ -218,7 +220,19 @@ def main(argv: list[str] | None = None) -> int:
             missing = sorted(set(expected) - set(current))
             extra = sorted(set(current) - set(expected))
             changed = sorted(k for k in set(expected) & set(current) if expected[k] != current[k])
-            if missing or extra or changed:
+            source_drift: list[str] = []
+            try:
+                src = json.loads(SOURCE.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                src = {}
+            if src.get("source_commit") != commit:
+                source_drift.append(f"source_commit: {src.get('source_commit')} != {commit}")
+            if src.get("m0bsp_commit") != m0bsp:
+                source_drift.append(f"m0bsp_commit: {src.get('m0bsp_commit')} != {m0bsp}")
+            for rel in src.get("curated", []):
+                if not (TEMPLATE_ROOT / rel).is_file():
+                    source_drift.append(f"curated missing: {rel}")
+            if missing or extra or changed or source_drift:
                 print("DRIFT:")
                 for k in missing[:20]:
                     print(f"  missing: {k}")
@@ -226,8 +240,10 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  extra  : {k}")
                 for k in changed[:20]:
                     print(f"  changed: {k}")
+                for k in source_drift[:20]:
+                    print(f"  source : {k}")
                 return 1
-            print("OK: vendor/ matches the remote ticar commit")
+            print("OK: vendor/ and SOURCE.json match the remote ticar commit")
             return 0
 
         VENDOR.mkdir(parents=True, exist_ok=True)
